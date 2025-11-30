@@ -1,101 +1,17 @@
 """
 Tools for the AG-UI demo.
-Includes regular tools and Human-in-the-Loop (HITL) tools.
+
+常规工具实现（无需人类确认）。
+HITL 工具在 agent.py 中使用 LangGraph interrupt() 直接实现。
 """
 
-import random
 from datetime import datetime
-from typing import Literal, Optional
+from typing import Literal
 import pytz
 
 
-# ============================================
-# Human-in-the-Loop (HITL) 工具定义
-# 这些工具需要用户确认才能执行
-# ============================================
-
 # HITL 工具名称列表（用于前端识别）
 HITL_TOOLS = ["confirm_action", "send_email", "delete_data"]
-
-
-def confirm_action(
-    action: str,
-    importance: Literal["low", "medium", "high", "critical"] = "medium",
-    details: Optional[str] = None
-) -> dict:
-    """
-    请求用户确认一个操作。
-    此工具会暂停执行，等待用户批准或拒绝。
-    
-    Args:
-        action: 需要确认的操作描述
-        importance: 操作的重要性级别
-        details: 操作的详细说明（可选）
-    
-    Returns:
-        包含确认请求信息的字典
-    """
-    return {
-        "type": "confirmation_request",
-        "action": action,
-        "importance": importance,
-        "details": details,
-        "message": f"请确认是否执行: {action}"
-    }
-
-
-def send_email(
-    to: str,
-    subject: str,
-    body: str,
-    cc: Optional[str] = None
-) -> dict:
-    """
-    发送电子邮件（需要用户确认）。
-    
-    Args:
-        to: 收件人邮箱地址
-        subject: 邮件主题
-        body: 邮件正文
-        cc: 抄送地址（可选）
-    
-    Returns:
-        包含邮件发送请求信息的字典
-    """
-    return {
-        "type": "email_request",
-        "to": to,
-        "subject": subject,
-        "body": body,
-        "cc": cc,
-        "message": f"准备发送邮件给 {to}"
-    }
-
-
-def delete_data(
-    data_type: str,
-    identifier: str,
-    reason: Optional[str] = None
-) -> dict:
-    """
-    删除数据（需要用户确认）。
-    
-    Args:
-        data_type: 数据类型（如 "file", "record", "account"）
-        identifier: 数据标识符
-        reason: 删除原因（可选）
-    
-    Returns:
-        包含删除请求信息的字典
-    """
-    return {
-        "type": "delete_request",
-        "data_type": data_type,
-        "identifier": identifier,
-        "reason": reason,
-        "message": f"准备删除 {data_type}: {identifier}",
-        "warning": "⚠️ 此操作不可撤销"
-    }
 
 
 # ============================================

@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { ref, nextTick, watch, computed } from 'vue'
-import { useAgent } from '@/composables/useAgent'
-import type { ToolCall, HitlConfirmationPreview } from '@/types/ag-ui'
+import { ref, nextTick, watch } from 'vue'
+import { useAgent, type ToolCall } from '@/composables/useAgent'
+import type { HitlConfirmationPreview } from '@/types/agent'
 import { marked } from 'marked'
 
 // 配置 marked 渲染器
@@ -10,20 +10,21 @@ marked.setOptions({
   gfm: true,
 })
 
+// 初始化 Agent (使用重构后的模块化架构)
 const agent = useAgent()
 const inputMessage = ref('')
 const messagesContainer = ref<HTMLElement | null>(null)
 const rejectReason = ref('')
 
-// 模板使用的计算属性
-const messages = computed(() => agent.messagesArray)
-const isLoading = computed(() => agent.loading)
-const error = computed(() => agent.errorMessage)
-// HITL 状态（可用于全局状态显示）
-const _pendingConfirmation = computed(() => agent.pendingConfirmation)
-const _isAwaitingConfirmation = computed(() => agent.isAwaitingConfirmation)
+// 直接使用 agent 返回的 ComputedRef (Vue 模板会自动解包)
+const messages = agent.messages
+const isLoading = agent.loading
+const error = agent.error
+// HITL 状态（使用 interrupt/resume 模式）
+const pendingInterrupt = agent.pendingInterrupt
+const isAwaitingConfirmation = agent.isAwaitingConfirmation
 // 暴露给开发者调试用
-console.debug('HITL State available:', { _pendingConfirmation, _isAwaitingConfirmation })
+console.debug('HITL State available:', { pendingInterrupt, isAwaitingConfirmation })
 
 // 新消息时自动滚动到底部
 watch(
@@ -109,6 +110,8 @@ function getToolStatusClass(status: ToolCall['status']): string {
       return 'bg-red-100 text-red-800'
     case 'awaiting_confirmation':
       return 'bg-purple-100 text-purple-800'
+    case 'cancelled':
+      return 'bg-gray-100 text-gray-500'
     default:
       return 'bg-gray-100 text-gray-800'
   }
@@ -126,6 +129,8 @@ function getToolStatusText(status: ToolCall['status']): string {
       return '错误'
     case 'awaiting_confirmation':
       return '待确认'
+    case 'cancelled':
+      return '已取消'
     default:
       return status
   }
@@ -151,14 +156,18 @@ function isHitlTool(name: string): boolean {
   return hitlTools.includes(name)
 }
 
-// HITL 确认/拒绝操作
-async function handleConfirm(toolCallId: string) {
-  await agent.confirmToolCall(toolCallId)
+// HITL 确认/拒绝操作（使用 interrupt/resume 模式）
+async function handleConfirm(_toolCallId: string) {
+  // 使用新的 interrupt/resume API
+  await agent.confirmInterrupt()
 }
 
-async function handleReject(toolCallId: string) {
-  await agent.rejectToolCall(toolCallId, rejectReason.value || undefined)
+async function handleReject(_toolCallId: string) {
+  console.log('[Chat] handleReject called, toolCallId:', _toolCallId)
+  // 使用新的 interrupt/resume API
+  await agent.rejectInterrupt(rejectReason.value || undefined)
   rejectReason.value = ''
+  console.log('[Chat] handleReject completed')
 }
 
 // 获取重要性级别的样式
@@ -177,23 +186,27 @@ function getImportanceClass(importance?: string): string {
   }
 }
 
-// 格式化确认预览信息
+// 格式化确认预览信息（支持 interrupt payload 格式）
 function formatConfirmationPreview(preview: HitlConfirmationPreview): string[] {
   const lines: string[] = []
   
-  if (preview.type === 'confirmation_request') {
+  // 显示消息（来自 interrupt payload）
+  if (preview.message) lines.push(`💬 ${preview.message}`)
+  
+  // 根据工具类型格式化
+  if (preview.type === 'human_approval') {
     if (preview.action) lines.push(`📋 操作: ${preview.action}`)
     if (preview.importance) lines.push(`⚡ 重要性: ${preview.importance}`)
-    if (preview.details) lines.push(`📝 详情: ${preview.details}`)
-  } else if (preview.type === 'email_request') {
+    // Email 相关
     if (preview.to) lines.push(`📮 收件人: ${preview.to}`)
     if (preview.subject) lines.push(`📌 主题: ${preview.subject}`)
     if (preview.body) lines.push(`📄 正文: ${preview.body}`)
     if (preview.cc) lines.push(`📋 抄送: ${preview.cc}`)
-  } else if (preview.type === 'delete_request') {
+    // Delete 相关
     if (preview.data_type) lines.push(`📦 数据类型: ${preview.data_type}`)
     if (preview.identifier) lines.push(`🔑 标识符: ${preview.identifier}`)
     if (preview.reason) lines.push(`💬 原因: ${preview.reason}`)
+    if (preview.details) lines.push(`📝 详情: ${preview.details}`)
   }
   
   if (preview.warning) lines.push(preview.warning)
@@ -324,6 +337,8 @@ function formatWeatherResult(result: string): { formatted: string; isWeather: bo
                   :class="[
                     toolCall.status === 'awaiting_confirmation' 
                       ? 'bg-gradient-to-br from-purple-50 to-pink-50 border-purple-200' 
+                      : toolCall.status === 'cancelled'
+                      ? 'bg-gray-50 border-gray-200 opacity-75'
                       : 'bg-gradient-to-br from-slate-50 to-slate-100 border-slate-200/60'
                   ]"
                 >
@@ -491,18 +506,18 @@ function formatWeatherResult(result: string): { formatted: string; isWeather: bo
           <textarea
             v-model="inputMessage"
             @keydown="handleKeydown"
-            placeholder="输入消息..."
+            :placeholder="isAwaitingConfirmation ? '请先处理上方的确认请求...' : '输入消息...'"
             rows="1"
-            class="w-full px-5 py-4 pr-14 bg-apple-gray-50 border border-apple-gray-100 rounded-2xl resize-none focus:outline-none focus:ring-2 focus:ring-apple-blue focus:ring-opacity-50 focus:border-transparent transition-all text-apple-gray-500 placeholder-apple-gray-300"
-            :disabled="isLoading"
+            class="w-full px-5 py-4 pr-14 bg-apple-gray-50 border border-apple-gray-100 rounded-2xl resize-none focus:outline-none focus:ring-2 focus:ring-apple-blue focus:ring-opacity-50 focus:border-transparent transition-all text-apple-gray-500 placeholder-apple-gray-300 disabled:opacity-60 disabled:cursor-not-allowed"
+            :disabled="isLoading || isAwaitingConfirmation"
           />
           <button
             type="submit"
-            :disabled="!inputMessage.trim() || isLoading"
+            :disabled="!inputMessage.trim() || isLoading || isAwaitingConfirmation"
             class="absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 flex items-center justify-center rounded-xl bg-apple-blue text-white disabled:opacity-40 disabled:cursor-not-allowed hover:bg-blue-600 transition-colors"
           >
             <svg
-              v-if="!isLoading"
+              v-if="!isLoading && !isAwaitingConfirmation"
               class="w-5 h-5"
               fill="none"
               viewBox="0 0 24 24"
